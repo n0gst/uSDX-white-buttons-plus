@@ -1,0 +1,35 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: CAT host tests
+        run: python3 test/cat_host_test.py
+
+      - name: Set up arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install the AVR core
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+
+      # Board "Arduino Uno" = ATmega328P with a 32,256-byte limit. Compiling fails if the
+      # sketch no longer fits. This build still has NOCAL as the callsign: it is for checking
+      # the code, not for flashing.
+      - name: Compile for the ATmega328P
+        run: arduino-cli compile --fqbn arduino:avr:uno --warnings none --output-dir build firmware/uSDX_WhiteButtonsPlus
+
+      - name: Upload the compile output
+        uses: actions/upload-artifact@v4
+        with:
+          name: uSDX_WhiteButtonsPlus-NOCAL-build-check
+          path: build/*.hex
