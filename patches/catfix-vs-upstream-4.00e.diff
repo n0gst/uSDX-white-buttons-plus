@@ -1,0 +1,184 @@
+--- upstream/400e-WHITE-BUTTONS.ino
++++ firmware/uSDX_WhiteButtonsPlus/uSDX_WhiteButtonsPlus.ino
+@@ -1,3 +1,16 @@
++// ============================================================================================
++//  uSDX white buttons plus - https://github.com/n0gst/uSDX-white-buttons-plus  (BETA)
++//  CUSTOMIZE BEFORE FLASHING (uSDX+ "white button" build: GW8RDI 4.00e + CATFIX patches)
++//  1. MY_CALLSIGN        -> your callsign (placeholder "NOCAL"), max 5 characters on this LCD
++//  2. MY_CALLSIGN_PADDED -> same callsign followed by exactly 2 spaces
++//  3. CALLSIGN_LENGTH    -> number of characters in your callsign (wrong value corrupts memory)
++//  4. MY_NAME            -> your name for the CW messages (placeholder "OP")
++//  5. If the dial or band change runs backwards, enable SWAP_ROTARY / REVERSE_BAND_CHANGE
++//  CATFIX changes: answers FW; and SM0; (S-meter), reports TX in IF;, rejects MD6+ (invalid modes),
++//  fixes a CAT buffer overrun and clears stale CAT bytes.
++//  CAT works like stock/Guido firmware: 38400 baud 8N1, on at power-up, no unsolicited TX0;/RX0; messages.
++//  Not hardware-tested yet. Back up your stock firmware first. Use at your own risk.
++// ============================================================================================
+ //  QCX-SSB.ino - https://github.com/threeme3/QCX-SSB
+ //
+ //  Copyright 2019, 2020, 2021   Guido PE1NNZ <pe1nnz@amsat.org>
+@@ -101,7 +114,7 @@
+ */
+ 
+ //  G8RDI Modifications log:
+-#define VERSION   "4.00e"    // Fixed format "9.99z" : Additions and changes Copyright 2022-2024 GW8RDI - You can use and distribute if you maintain the copyright message, commercial use is prohibited.
++#define VERSION   "4.00e"   // + CATFIX patches (FW, SM, IF TX flag, MD range check, CAT buffer overrun/stale-byte fixes) - see CATFIX comments    // Fixed format "9.99z" : Additions and changes Copyright 2022-2024 GW8RDI - You can use and distribute if you maintain the copyright message, commercial use is prohibited.
+ 
+ //  2022/03/04 - Added delay to show serial number at start - G8RDI mod
+ //               Added band change direction based on last freq step directions. See "case BE | DC:" - GW8RDI mod
+@@ -286,18 +299,18 @@
+ #define MY_CALLSIGN_PADDED "DEBUG  "
+ #else
+ // Put your callsigne below and remove the "///" in front to activate.
+-#define MY_CALLSIGN "9M2GRC"               // <----- !CHANGE TO your callsign here or enable line below, replacing G8RDI!  If you don´t want the LCD to show your callsign, enable the line "uSDR+" below.
++#define MY_CALLSIGN "NOCAL"               // <----- !CHANGE TO your callsign here or enable line below, replacing G8RDI!  If you don´t want the LCD to show your callsign, enable the line "uSDR+" below.
+ 
+-#define MY_CALLSIGN_PADDED "9M2GRC  "      // <----- !CHANGE TO your callsign here BUT keep the 2 spaces at the end!
++#define MY_CALLSIGN_PADDED "NOCAL  "      // <----- !CHANGE TO your callsign here BUT keep the 2 spaces at the end!
+ /// Disable below line if using your own callsign by adding // in front.
+ //#define MY_CALLSIGN_PADDED "uSDR+  "    // Ensure two spaces at end of heading and that it is under 7 characters (including the 2 spaces), or this program may not work correctly.
+ 
+ //#define MY_PREFIX ""  // No prefix, use this line by removing the //, add below to replica line.
+ #define MY_PREFIX ""    // Add visiting country prefix here
+ 
+-#define MY_NAME "MAD"   // <---- *** ADD YOUR NAME HERE FOR CW MESSAGES
++#define MY_NAME "OP"   // <---- *** ADD YOUR NAME HERE FOR CW MESSAGES
+ #endif
+-#define CALLSIGN_LENGTH 6       // !CHANGE length to match your callsign but remember the LCD isn't very wide!
++#define CALLSIGN_LENGTH 5       // !CHANGE length to match your callsign but remember the LCD isn't very wide!
+ 
+ // *** MEMORY LIMITATION OF ATMEGA328 *** This means you may have to mix and match functions option defines.  CAT requires considerable memory, so use only if needed.
+ 
+@@ -346,12 +359,12 @@
+ #define CAT              1   // CAT-interface - OTHER OPTIONS, SUCH AS CW_MESSAGES and KEEP_BAND_DATA MAY TO BE DISABLED TO MAKE SPACE FOR CAT
+ //#define CAT_EXT        1   // Extended CAT support: remote button and screen control commands over CAT
+ //#define CAT_STREAMING    1   // Streams audio and IQ, only 8KHz b/w, & needs faster 115200 baud RS232
+-#define CAT_FAST         1   // Uses faster 115200 baud (can be changed to 57600), else 38400, 8, 1, N.
++//#define CAT_FAST       1   // CATFIX: OFF so CAT stays at 38400 8N1 like the stock clone and Guido firmware (uncomment for 115200)
+ 
+ // If short of memory on compile and not using Spectrum display, disable CAT_XO_CMD:- Like this:-> //#define CAT_XO_CMD
+ #ifdef CAT
+ 
+-#define CAT_TX_CMD          1  // GW8RDI mod - added - Send TX and RX status CAT cmds as PTT is pressed and released
++//#define CAT_TX_CMD        1  // CATFIX: OFF - sends unsolicited TX0;/RX0; on every PTT change (for GW8RDI's DSP add-on); Hamlib/WSJT-X read them as wrong replies
+ #define CAT_XO_CMD          1  // GW8RDI mod - added - Set TX offset freq. for Quantum Spectrum module from QuantumSDR.com
+ // Note: to use CAT_XO_CMD, RIT_ENABLE must also be enabled.
+ #endif
+@@ -2672,7 +2685,7 @@
+ #endif
+ volatile uint8_t drive = 2;   // hmm.. drive>2 impacts cpu load..why?
+ 
+-static uint8_t cat_enabled = false;  // G8RDI mod - added
++static uint8_t cat_enabled = true;   // CATFIX: CAT on by default (as in stock/Guido firmware); menu CAT38K can still turn it off
+ static uint8_t quad_enabled = false;  // G8RDI mod - added run time enabling
+ 
+ static uint8_t error_code = 0;      // G8RDI mod - added LCD error code
+@@ -4741,15 +4754,20 @@
+ 
+ static int16_t smeter_cnt = 0;
+ 
++int16_t calc_dbm(int16_t ref)  // CATFIX: shared by the LCD meter and the CAT SM0; command
++{
++	float rms = (float)max_absavg256 * (float)(1 << att2);
++	if (dsp_cap == SDR) rms /= (256.0 * 1024.0 * (float)R * 8.0 * 500.0 * 1.414 / (0.707 * 1.1));   // = -98.8dB  1 rx gain stage: rmsV = ADC value * AREF / [ADC DR * processing gain * receiver gain * "RMS compensation"]
++	else               rms /= (256.0 * 1024.0 * (float)R * 2.0 * 100.0 * 120.0 / (1.750 * 5.0));   // = -94.6dB
++	return 10 * log10((rms * rms) / 50) + 30 - ref; //from rmsV to dBm at 50R
++}
++
+ int16_t smeter(int16_t ref = 0)
+ {
+ 	max_absavg256 = max(_absavg256, max_absavg256); // peak
+ 
+ 	if ((smode) && ((++smeter_cnt % 2048) == 0)) {   // slowed down display slightly
+-		float rms = (float)max_absavg256 * (float)(1 << att2);
+-		if (dsp_cap == SDR) rms /= (256.0 * 1024.0 * (float)R * 8.0 * 500.0 * 1.414 / (0.707 * 1.1));   // = -98.8dB  1 rx gain stage: rmsV = ADC value * AREF / [ADC DR * processing gain * receiver gain * "RMS compensation"]
+-		else               rms /= (256.0 * 1024.0 * (float)R * 2.0 * 100.0 * 120.0 / (1.750 * 5.0));   // = -94.6dB
+-		dbm = 10 * log10((rms * rms) / 50) + 30 - ref; //from rmsV to dBm at 50R
++		dbm = calc_dbm(ref);
+ 
+ 		lcd.noCursor();
+ 		if (smode == 1) { // dBm meter
+@@ -5775,6 +5793,15 @@
+ 	else if ((CATcmd[0] == 'I') && (CATcmd[1] == 'F') && (CATcmd[2] == ';'))
+ 		Command_IF();
+ 
++	else if ((CATcmd[0] == 'S') && (CATcmd[1] == 'M'))  // CATFIX: S-meter "SM;" or "SM0;" -> "SM0nnnn;"
++		Command_SM();
++
++	else if ((CATcmd[0] == 'F') && (CATcmd[1] == 'W') && (CATcmd[2] == ';'))  // CATFIX: report DSP filter width (Hamlib/WSJT-X polls this)
++		Command_GetFW();
++
++	else if ((CATcmd[0] == 'F') && (CATcmd[1] == 'W'))  // CATFIX: accept FWnnnn; silently (Kenwood set cmds have no reply) instead of "?;"
++		;
++
+ 	else if ((CATcmd[0] == 'I') && (CATcmd[1] == 'D') && (CATcmd[2] == ';'))
+ 		Command_ID();
+ 
+@@ -5924,6 +5951,7 @@
+ 	if (Serial.available()) {
+ 		rxend_event = millis() + 10;  // block display until this moment, to prevent CAT cmds that initiate display changes to interfere with the next CAT cmd e.g. Hamlib: FA00007071000;ID;
+ 		char data = Serial.read();
++		if (cat_ptr >= (CATCMD_SIZE - 1)) { Serial.print("E;"); cat_ptr = 0; memset(CATcmd, 0, CATCMD_SIZE); return; } // CATFIX: overrun check BEFORE writing (leaves room for the '\0')
+ 		CATcmd[cat_ptr++] = data;
+ 		if (data == ';') {
+ 			CATcmd[cat_ptr] = '\0'; // terminate the array
+@@ -5939,9 +5967,10 @@
+ #else
+ 			analyseCATcmd();
+ #endif // CAT_STREAMING
++			memset(CATcmd, 0, CATCMD_SIZE);  // CATFIX: clear so a short/garbled cmd can't match on stale chars from a previous longer one (e.g. FA set checks CATcmd[13])
+ 			delay(10);
+ 		}
+-		else if (cat_ptr > (CATCMD_SIZE - 1)) { Serial.print("E;"); cat_ptr = 0; } // overrun
++		// CATFIX: overrun handled above, before the write
+ 	}
+ }
+ #endif //CAT
+@@ -6027,8 +6056,8 @@
+ 	Serial.print(Catbuffer);
+ 	sprintf(Catbuffer, "00000+000000");
+ 	Serial.print(Catbuffer);
+-	sprintf(Catbuffer, "0000");
+-	Serial.print(Catbuffer);
++	Serial.print("000");
++	Serial.print(tx ? '1' : '0');   // CATFIX: TX/RX state (TS-480 IF position 28) was always 0
+ 	Serial.print(mode + 1);
+ 	sprintf(Catbuffer, "0000000;");
+ 	Serial.print(Catbuffer);
+@@ -6100,6 +6129,7 @@
+ 
+ void Command_SetMD()
+ {
++	if (CATcmd[2] < '1' || CATcmd[2] > '5') { Serial.print("?;"); return; }  // CATFIX: reject modes this radio doesn't have (MD6/MD7/MD9 -> mode out of range)
+   prev_mode = mode;
+ 	mode = CATcmd[2] - '1';
+   changedModeCAT = true;
+@@ -6155,6 +6185,28 @@
+ 	Serial.print(Catbuffer);
+ }
+ 
++void Command_SM()  // CATFIX: S-meter on the TS-480 scale (raw 11 = S9 = -73 dBm, 6 dB/step below S9, ~6.7 dB/step above). 0 in TX.
++{
++	int16_t raw = 0;
++	if (!tx) {
++		int16_t s9 = calc_dbm(0) + 73;   // dB relative to S9
++		raw = (s9 <= 0) ? 11 + s9 / 6 : 11 + (s9 * 3) / 20;
++		if (raw < 0) raw = 0;
++		if (raw > 30) raw = 30;
++		if (!smode) max_absavg256 /= 2;  // peak decay (the LCD meter normally does this, but it is off while CAT is active)
++	}
++	char Catbuffer[10];
++	sprintf(Catbuffer, "SM0%04d;", raw);
++	Serial.print(Catbuffer);
++}
++
++void Command_GetFW()  // CATFIX: TS-480 style "FWnnnn;" = current filter width in Hz ("Full" reported as 4000)
++{
++	char Catbuffer[8];
++	sprintf(Catbuffer, "FW%04u;", (filt == 0) ? 4000u : (unsigned)atoi(filt_label[filt]));
++	Serial.print(Catbuffer);
++}
++
+ void Command_ID()
+ {
+ 	Serial.print("ID020;");
